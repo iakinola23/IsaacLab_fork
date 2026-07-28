@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pxr import Usd
+from pxr import Gf, Sdf, Usd
 
 from isaaclab.sim import schemas
 from isaaclab.sim.spawners.materials.physics_materials import spawn_physics_material
@@ -231,6 +231,98 @@ def spawn_cone(
     attributes = {"radius": cfg.radius, "height": cfg.height, "axis": cfg.axis.upper()}
     _spawn_geom_from_prim_type(prim_path, cfg, "Cone", attributes, translation, orientation, stage=stage)
     # return the prim
+    return stage.GetPrimAtPath(prim_path)
+
+
+@clone
+def spawn_cable(
+    prim_path: str,
+    cfg: shapes_cfg.CableCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+) -> Usd.Prim:
+    """Create a ``UsdGeomBasisCurves`` cable prim.
+
+    Authors a USD curve under ``{prim_path}/geometry/mesh`` (same layout as the
+    other shape spawners) and binds the visual / physics material via the shared
+    helper. Cable physics is materialized later by the Newton per-world builder hook
+    calling :meth:`newton.ModelBuilder.add_rod_graph`; ``rigid_props`` and
+    ``mass_props`` are rejected up front because they do not apply to cables.
+
+    .. warning::
+        Cables are **only supported on the Newton physics backend**. The spawner
+        raises :class:`RuntimeError` when invoked under any other backend (e.g.
+        PhysX), because the resulting curve prim cannot be registered as a
+        Newton articulation and would load as inert geometry.
+
+    .. note::
+        This function is decorated with :func:`clone` that resolves prim path into list of paths
+        if the input prim path is a regex pattern. This is done to support spawning multiple assets
+        from a single and cloning the USD prim at the given path expression.
+
+    Args:
+        prim_path: The prim path or regex pattern to spawn at.
+        cfg: Cable configuration. ``positions``, ``width`` and ``physics_material``
+            (a :class:`~isaaclab_newton.sim.spawners.materials.NewtonCableMaterialCfg`)
+            are required.
+        translation: World-space translation of the parent ``Xform``.
+        orientation: World-space orientation ``(x, y, z, w)`` of the parent ``Xform``.
+        **kwargs: Forwarded to the :func:`clone` decorator (e.g. ``clone_in_fabric``).
+
+    Returns:
+        The spawned cable ``Xform`` prim.
+
+    Raises:
+        RuntimeError: If the active physics backend is not Newton.
+        ValueError: If ``cfg.rigid_props`` or ``cfg.mass_props`` is non-None, if
+            ``cfg.positions`` has fewer than 2 control points, or if ``cfg.width``
+            is not positive.
+    """
+    # Import lazily to avoid a circular import: this module is imported during
+    # ``isaaclab.sim`` package init, which also exports ``SimulationContext``.
+    from isaaclab.sim.simulation_context import SimulationContext
+
+    sim_ctx = SimulationContext.instance()
+    if sim_ctx is None:
+        raise RuntimeError(
+            "CableCfg can only be spawned after a SimulationContext is initialized with the Newton physics backend."
+        )
+    manager_name = sim_ctx.physics_manager.__name__.lower()
+    if not manager_name.startswith("newton"):
+        raise RuntimeError(
+            f"CableCfg can only be spawned under the Newton physics backend (active backend: {manager_name!r}). "
+            "Cables rely on Newton's rod-graph articulation; other backends would load the curve as inert geometry."
+        )
+    if cfg.rigid_props is not None:
+        raise ValueError("CableCfg does not support `rigid_props`.")
+    if cfg.mass_props is not None:
+        raise ValueError("CableCfg does not support `mass_props`.")
+    if len(cfg.positions) < 2:
+        raise ValueError(f"CableCfg.positions must contain at least 2 control points (got {len(cfg.positions)}).")
+    if cfg.width <= 0.0:
+        raise ValueError(f"CableCfg.width must be positive (got {cfg.width}).")
+
+    n_points = len(cfg.positions)
+    attributes = {
+        "points": cfg.positions,
+        "curveVertexCounts": [n_points],
+        "widths": [cfg.width] * n_points,
+        "type": "linear",
+    }
+    stage = get_current_stage()
+    _spawn_geom_from_prim_type(prim_path, cfg, "BasisCurves", attributes, translation, orientation, stage=stage)
+
+    # Author the edge topology as a custom ``int2[]`` attribute. Must be created
+    # explicitly because ``connections`` is not part of the UsdGeomBasisCurves
+    # schema; ``create_prim``'s attribute dict relies on ``GetAttribute().Set()``
+    # which can't infer a type for non-schema attributes.
+    # TODO: Remove in the future once UsdGeomBasisCurves natively supports curve topology.
+    # For now, the Newton per-world builder hook expects this attribute to build the rod graph.
+    mesh_prim = stage.GetPrimAtPath(prim_path + "/geometry/mesh")
+    connections_attr = mesh_prim.CreateAttribute("connections", Sdf.ValueTypeNames.Int2Array, True)
+    connections_attr.Set([Gf.Vec2i(i, i + 1) for i in range(n_points - 1)])
+
     return stage.GetPrimAtPath(prim_path)
 
 

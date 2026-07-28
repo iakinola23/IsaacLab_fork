@@ -10,6 +10,7 @@ from typing import ClassVar
 
 from isaaclab.sim.spawners.materials.physics_materials_cfg import (
     DeformableBodyMaterialBaseCfg,
+    PhysicsMaterialCfg,
     RigidBodyMaterialFragment,
     SurfaceDeformableBodyMaterialBaseCfg,
 )
@@ -78,6 +79,48 @@ class NewtonSurfaceDeformableBodyMaterialCfg(SurfaceDeformableBodyMaterialBaseCf
 
     edge_kd: float = 1e-2
     """Bending damping [N*m*s]. Used by Newton backend for cloth meshes."""
+
+
+@configclass
+class NewtonCableMaterialCfg(PhysicsMaterialCfg):
+    """Newton-specific physics material for cable rods.
+
+    Authored as a ``UsdShade.Material`` prim with ``newton:*`` attributes via the
+    generic :func:`~isaaclab.sim.spawners.materials.spawn_deformable_body_material` helper, and
+    read back from that prim by the cable asset at registration time; the cfg defaults below serve
+    as the fallback when an attribute is missing on the prim.
+
+    Note:
+        This ``newton:*`` attribute convention is provisional — there is no
+        official UsdNewton applied schema yet (:attr:`_usd_applied_schema` is
+        ``None``), so the fields are stored as plain attributes in the
+        ``newton:`` namespace on a :class:`UsdShade.Material` prim rather than
+        through a typed schema. The naming and storage may change once an
+        official schema lands.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton"
+    _usd_applied_schema: ClassVar[str | None] = None
+    _usd_field_exceptions: ClassVar[dict] = {}
+
+    func: Callable | str = "isaaclab.sim.spawners.materials.physics_materials:spawn_deformable_body_material"
+
+    stretch_stiffness: float = 1.0e9
+    """Material-like axial stiffness EA [N]; normalized internally by segment length."""
+
+    bend_stiffness: float = 0.0
+    """Material-like bend/twist stiffness EI [N*m^2]; normalized internally by segment length."""
+
+    stretch_damping: float = 0.0
+    """Per-joint stretch damping [N*s/m]."""
+
+    bend_damping: float = 0.0
+    """Per-joint bend/twist damping [N*m*s/rad]."""
+
+    density: float = 1500.0
+    """Material density [kg/m^3]. Converted to per-segment mass via the capsule
+    shape's volume (``pi * radius^2 * segment_length * density``) by the cable
+    builder hook before calling :meth:`newton.ModelBuilder.add_rod_graph`."""
 
 
 @configclass

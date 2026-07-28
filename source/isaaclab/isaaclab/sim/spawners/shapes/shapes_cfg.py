@@ -129,3 +129,56 @@ class ConeCfg(ShapeCfg):
     """Height of the v (in m)."""
     axis: Literal["X", "Y", "Z"] = "Z"
     """Axis of the cone. Defaults to "Z"."""
+
+
+@configclass
+class CableCfg(ShapeCfg):
+    """Configuration parameters for a 1D cable / rod prim.
+
+    Authors a ``UsdGeomBasisCurves`` prim at ``{prim_path}/geometry/mesh`` from an
+    explicit list of control points. Physics is materialized at model-build time
+    by the Newton per-world builder hook calling :meth:`newton.ModelBuilder.add_rod_graph`.
+
+    The curve is always authored with ``type = "linear"``; cubic bases
+    (``bezier``, ``bspline``, ``catmullRom``) are not supported because the
+    rod-graph builder consumes :attr:`positions` directly as node positions and
+    has no way to interpret tangent handles or non-interpolating control points.
+
+    .. note::
+        Cables are currently **only supported on the Newton physics backend**.
+        :attr:`physics_material` must be a
+        :class:`~isaaclab_newton.sim.spawners.materials.NewtonCableMaterialCfg`,
+        and any cable asset built from this cfg only registers in Newton's solver
+        pipeline.
+
+    The cable's stretch/bend stiffness, damping, and density live on
+    :attr:`physics_material`. ``rigid_props`` and ``mass_props`` are inherited from
+    :class:`ShapeCfg` but are not used by cables — :func:`spawn_cable` raises
+    ``ValueError`` if either is non-None. ``collision_props`` is required because
+    :func:`spawn_cable` relies on :class:`UsdPhysics.CollisionAPI` to author a usable
+    physics-material binding; the cable geometry is ignored by the Newton USD importer
+    so this has no PhysX runtime effect.
+    """
+
+    func: Callable | str = "{DIR}.shapes:spawn_cable"
+
+    physics_material: materials.PhysicsMaterialCfg | None = None
+    """Cable physics material.
+
+    Overrides the rigid-only slot on :class:`ShapeCfg`: a cable binds a
+    :class:`~isaaclab_newton.sim.spawners.materials.NewtonCableMaterialCfg`, which is a
+    plain :class:`~isaaclab.sim.spawners.materials.PhysicsMaterialCfg` rather than a
+    rigid-body material fragment.
+    """
+
+    positions: list[tuple[float, float, float]] = MISSING
+    """Control points in the cable-local frame [m]. Must contain at least 2 points.
+    Adjacent pairs define one cable segment each."""
+
+    width: float = MISSING
+    """Capsule diameter for each segment [m]."""
+
+    visual_material_path: str = "visual_material"
+    """Path for the visual material prim, relative to ``prim_path``. Overrides
+    :attr:`ShapeCfg.visual_material_path` so visual and physics materials do not
+    collide at the same sub-path under ``{prim_path}/geometry``."""

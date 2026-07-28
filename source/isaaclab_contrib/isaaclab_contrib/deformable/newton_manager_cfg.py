@@ -117,6 +117,17 @@ class VBDSolverCfg(NewtonModelSolverCfg):
     rigid_contact_k_start: float = 1.0e2
     """Initial stiffness seed for all rigid body contacts [N/m]."""
 
+    rigid_avbd_beta: float = 0.0
+    """Per-iteration AVBD penalty-stiffness ramp rate.
+
+    Each iteration grows every constraint's penalty ``k`` by ``beta * |C|`` (with ``|C|`` the current
+    constraint violation), clamped to the slot's stiffness ceiling. Starting from a soft
+    :attr:`rigid_contact_k_start` and ramping toward the ceiling improves Hessian conditioning and
+    avoids overshoot when the iteration budget is small, while still enforcing the constraint by the
+    end of the step. ``0`` (the Newton default) disables ramping and pins ``k`` at the ceiling for
+    the entire step.
+    """
+
 
 @configclass
 class CoupledMJWarpVBDSolverCfg(NewtonModelSolverCfg):
